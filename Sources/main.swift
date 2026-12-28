@@ -162,6 +162,10 @@ final class DictationApp: NSObject, NSApplicationDelegate {
         let capture = AudioCapture()
         target = PasteTarget()
         recordingLanguage = language
+        capture.onInterruption = { [weak self, weak capture] in
+            guard let self, let capture, self.recording === capture else { return }
+            self.stopAndDecode() // Keep what was said before the microphone disappeared.
+        }
         do {
             try capture.start()
             recording = capture

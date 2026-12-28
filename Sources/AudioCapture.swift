@@ -4,7 +4,7 @@ import Foundation
 /// Converts hardware-rate buffers into mono 16 kHz Float32 PCM for TinyASR.
 final class PCM16kBuffer {
     static let sampleRate = 16_000
-    private let converter: AVAudioConverter
+    private var converter: AVAudioConverter
     private let limit: Int
     private let lock = NSLock()
     private var pcm = Data()
@@ -27,6 +27,14 @@ final class PCM16kBuffer {
         lock.lock()
         defer { lock.unlock() }
         guard accepting, conversionError == nil, pcm.count < limit else { return }
+        // A new microphone can have a different sample rate or channel count.
+        if input.format != converter.inputFormat {
+            guard let next = AVAudioConverter(from: input.format, to: converter.outputFormat) else {
+                conversionError = DictationError("Unsupported microphone or audio format.")
+                return
+            }
+            converter = next
+        }
         let ratio = converter.outputFormat.sampleRate / input.format.sampleRate
         let capacity = AVAudioFrameCount(ceil(Double(input.frameLength) * ratio)) + 64
         guard let output = AVAudioPCMBuffer(pcmFormat: converter.outputFormat, frameCapacity: capacity) else { return }
@@ -71,13 +79,27 @@ final class PCM16kBuffer {
 
 final class AudioCapture {
     static let maxSeconds = 90
-    private let engine = AVAudioEngine()
+    private static let maxRestarts = 10
+    private var engine = AVAudioEngine()
     private var buffer: PCM16kBuffer?
+    private var observer: NSObjectProtocol?
+    private var restarts = 0
+    private var restartPending = false
+    /// Called on the main queue when the microphone is lost and can't be replaced.
+    var onInterruption: (() -> Void)?
 
-    func start() throws {
+    deinit { stopObserving() }
+
+    func start() throws { try startEngine() }
+
+    private func startEngine() throws {
         let input = engine.inputNode
         let inputFormat = input.outputFormat(forBus: 0)
-        let buffer = try PCM16kBuffer(inputFormat: inputFormat, maxSeconds: Self.maxSeconds)
+        guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0 else {
+            throw DictationError("No microphone is available.")
+        }
+        // Keep what was already recorded when restarting on another device.
+        let buffer = try self.buffer ?? PCM16kBuffer(inputFormat: inputFormat, maxSeconds: Self.maxSeconds)
         input.installTap(onBus: 0, bufferSize: 2048, format: inputFormat) { input, _ in
             buffer.append(input)
         }
@@ -89,6 +111,33 @@ final class AudioCapture {
             input.removeTap(onBus: 0)
             throw error
         }
+        observer = NotificationCenter.default.addObserver(
+            forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
+            self?.scheduleRestart()
+        }
+    }
+
+    private func stopObserving() {
+        if let observer { NotificationCenter.default.removeObserver(observer) }
+        observer = nil
+    }
+
+    /// The engine stops itself when the audio device changes. Give the new device a moment to settle.
+    private func scheduleRestart() {
+        guard buffer != nil, !restartPending else { return }
+        restartPending = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+            guard let self else { return }
+            self.restartPending = false
+            guard self.buffer != nil else { return }
+            self.restarts += 1
+            guard self.restarts <= Self.maxRestarts else { self.onInterruption?(); return }
+            self.stopObserving()
+            self.engine.inputNode.removeTap(onBus: 0)
+            self.engine.stop()
+            self.engine = AVAudioEngine()
+            do { try self.startEngine() } catch { self.scheduleRestart() }
+        }
     }
 
     func poll(draft: Bool) -> (Float, Data) {
@@ -97,6 +146,7 @@ final class AudioCapture {
 
     func stop() throws -> Data {
         guard let buffer else { return Data() }
+        stopObserving()
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
         self.buffer = nil
