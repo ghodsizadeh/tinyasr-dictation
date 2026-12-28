@@ -3,19 +3,24 @@ import AppKit
 /// Give the glass room to draw its refracted edge and shadow inside the panel.
 private func glassSurface(_ content: NSView, radius: CGFloat) -> NSView {
     content.autoresizingMask = [.width, .height]
+    // Dark enough to keep text and colors readable over a white window.
+    let solid = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+    content.wantsLayer = true
+    content.layer?.cornerRadius = radius
+    content.layer?.backgroundColor = NSColor(white: 0.035, alpha: solid ? 1 : 0.8).cgColor
+    content.layer?.borderWidth = 1
+    content.layer?.borderColor = NSColor(white: 1, alpha: 0.14).cgColor
     if #available(macOS 26, *) {
         let glass = NSGlassEffectView(frame: content.bounds)
         glass.style = .clear
         glass.appearance = NSAppearance(named: .darkAqua)
-        content.wantsLayer = true
-        content.layer?.cornerRadius = radius
-        content.layer?.backgroundColor = NSColor(white: 0.035, alpha: 0.58).cgColor
         glass.cornerRadius = radius
         glass.contentView = content
         return glass
     }
     let blur = NSVisualEffectView(frame: content.bounds)
     blur.material = .hudWindow
+    blur.appearance = NSAppearance(named: .darkAqua)
     blur.state = .active
     blur.wantsLayer = true
     blur.layer?.cornerRadius = radius
@@ -30,6 +35,8 @@ private final class PanelButton: NSButton {
 }
 
 final class Preview: NSObject {
+    private static let red = NSColor(srgbRed: 1, green: 0.45, blue: 0.42, alpha: 1)
+    private static let green = NSColor(srgbRed: 0.35, green: 0.9, blue: 0.5, alpha: 1)
     private let canvas = NSView(frame: NSRect(x: 0, y: 0, width: 500, height: 220))
     private let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
                                 backing: .buffered, defer: true)
@@ -130,7 +137,7 @@ final class Preview: NSObject {
         working = busy
         let symbol = listening ? "mic.fill" : busy ? "sparkle" : copy != nil ? "exclamationmark.circle.fill" : success ? "checkmark.circle.fill" : "waveform"
         icon.image = NSImage(systemSymbolName: symbol, accessibilityDescription: heading)
-        icon.contentTintColor = listening ? .systemRed : success ? .systemGreen : .labelColor
+        icon.contentTintColor = listening ? Self.red : success ? Self.green : .labelColor
         title.stringValue = listening ? (heading.contains("فارسی") ? "FA" : "EN") :
             busy ? "Finishing" : success ? "Sent" : heading
         title.sizeToFit()
@@ -147,8 +154,8 @@ final class Preview: NSObject {
             for (index, bar) in bars.enumerated() {
                 bar.removeAllAnimations()
                 let t = CGFloat(index) / 22
-                bar.backgroundColor = NSColor(srgbRed: 0.98 - 0.46*t, green: 0.22 + 0.08*t,
-                                              blue: 0.32 + 0.66*t, alpha: 1).cgColor
+                bar.backgroundColor = NSColor(srgbRed: 1 - 0.28*t, green: 0.45 + 0.17*t,
+                                              blue: 0.42 + 0.58*t, alpha: 1).cgColor
                 bar.bounds.size.height = busy ? 9 : 3
                 if busy && !reduce {
                     let pulse = CABasicAnimation(keyPath: "transform.scale.y")
