@@ -1,5 +1,6 @@
 import AppKit
 import Carbon
+import ServiceManagement
 
 /// Click it, then press a key combination.
 final class ShortcutButton: NSButton {
@@ -54,6 +55,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     private let language: ShortcutButton
     private let hold = NSButton(checkboxWithTitle: "Hold the dictation shortcut to talk", target: nil,
                                 action: #selector(toggleHold))
+    private let login = NSButton(checkboxWithTitle: "Open at login", target: nil, action: #selector(toggleLogin))
     private let onHoldChange: () -> Void
     private let note = NSTextField(wrappingLabelWithString: "")
     private let window = NSWindow(contentRect: .zero, styleMask: [.titled, .closable], backing: .buffered, defer: true)
@@ -79,6 +81,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         self.language.onChange = { [weak self] in self?.change(self?.dictation.shortcut, $0) }
 
         hold.target = self
+        login.target = self
         hold.state = UserDefaults.standard.bool(forKey: "holdToTalk") ? .on : .off
         note.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         note.textColor = .secondaryLabelColor
@@ -91,7 +94,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         shortcuts.column(at: 0).xPlacement = .trailing
         shortcuts.rowAlignment = .firstBaseline
         shortcuts.rowSpacing = 10
-        let stack = NSStackView(views: [shortcuts, note, reset, hold])
+        let stack = NSStackView(views: [shortcuts, note, reset, hold, login])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 14
@@ -104,10 +107,30 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     }
 
     func open() {
+        showLoginStatus()
         window.setContentSize(window.contentView!.fittingSize)
         if !window.isVisible { window.center() }
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
+    }
+
+    // The login item can also be changed in System Settings, so always show the real status.
+    func windowDidBecomeKey(_ notification: Notification) { showLoginStatus() }
+
+    private func showLoginStatus() { login.state = SMAppService.mainApp.status == .enabled ? .on : .off }
+
+    @objc private func toggleLogin() {
+        do {
+            if login.state == .on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+            explain()
+        } catch {
+            explain("Couldn’t change the login item: \(error.localizedDescription)")
+        }
+        if login.state == .on && SMAppService.mainApp.status == .requiresApproval {
+            explain("Allow TinyASR Dictation in System Settings → General → Login Items.")
+            SMAppService.openSystemSettingsLoginItems()
+        }
+        showLoginStatus()
     }
 
     func windowDidResignKey(_ notification: Notification) {

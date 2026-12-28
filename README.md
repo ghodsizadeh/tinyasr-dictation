@@ -11,7 +11,7 @@ A native menu-bar app for English and Persian dictation. It uses AppKit and AVFo
 
 The app checks that the original app and any identifiable focused field or window are still active before pasting. It blocks pasting into secure fields and uses the system clipboard briefly for normal pasting. It then restores the previous clipboard contents, unless something else changed the clipboard meanwhile. If the previous contents are larger than 64 MB, the transcript is still pasted, but it stays on the clipboard instead. The transcript is marked as transient so clipboard managers that support the marker skip it. Others may still save it. Pressing **Copy Last Transcript** intentionally replaces the clipboard. The last transcript is held in memory until another successful recording or until you quit.
 
-Choose **Settings…** in the menu to change either shortcut. A shortcut needs Control, Option, or Command, unless it is a function key. Turn on **Hold the dictation shortcut to talk** to record only while you hold the keys. A tap shorter than 0.3 seconds is discarded.
+Choose **Settings…** in the menu to change either shortcut. A shortcut needs Control, Option, or Command, unless it is a function key. Turn on **Hold the dictation shortcut to talk** to record only while you hold the keys. A tap shorter than 0.3 seconds is discarded. **Open at login** starts the installed app when you log in.
 
 ## Build locally
 
