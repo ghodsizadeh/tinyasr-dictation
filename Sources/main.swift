@@ -180,7 +180,7 @@ final class DictationApp: NSObject, NSApplicationDelegate {
                 let elapsed = ProcessInfo.processInfo.systemUptime - start
                 let due = elapsed >= nextDraft && !self.drafting && self.previewItem.state == .on
                 let (peak, audio) = capture.poll(draft: due && heardAudio)
-                self.preview.update(peak, seconds: Int(elapsed))
+                self.preview.update(peak, seconds: Int(elapsed), limit: AudioCapture.maxSeconds)
                 if peak > 0.003 { heardAudio = true }
                 guard !audio.isEmpty else { return }
                 nextDraft = elapsed + 1.5

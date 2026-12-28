@@ -36,6 +36,7 @@ private final class PanelButton: NSButton {
 
 final class Preview: NSObject {
     private static let red = NSColor(srgbRed: 1, green: 0.45, blue: 0.42, alpha: 1)
+    private static let amber = NSColor(srgbRed: 1, green: 0.72, blue: 0.3, alpha: 1)
     private static let green = NSColor(srgbRed: 0.35, green: 0.9, blue: 0.5, alpha: 1)
     private let canvas = NSView(frame: NSRect(x: 0, y: 0, width: 500, height: 220))
     private let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
@@ -158,6 +159,7 @@ final class Preview: NSObject {
         clock.isHidden = !listening
         if newState {
             clock.stringValue = "0:00"
+            clock.textColor = .labelColor
             levels = Array(repeating: 0, count: bars.count)
             for (index, bar) in bars.enumerated() {
                 bar.removeAllAnimations()
@@ -198,8 +200,13 @@ final class Preview: NSObject {
         }
     }
 
-    func update(_ peak: Float, seconds: Int) {
-        clock.stringValue = String(format: "%d:%02d", seconds / 60, seconds % 60)
+    func update(_ peak: Float, seconds: Int, limit: Int) {
+        // Count down through the last seconds so the automatic stop isn't a surprise.
+        let left = max(0, limit - seconds)
+        let ending = left <= 10
+        let shown = ending ? left : seconds
+        clock.stringValue = (ending ? "−" : "") + String(format: "%d:%02d", shown / 60, shown % 60)
+        clock.textColor = ending ? Self.amber : .labelColor
         levels.removeFirst()
         levels.append(min(1, sqrt(max(0, CGFloat(peak) - 0.002) * 5)))
         // Blend adjacent samples and taper at both ends of the waveform.
