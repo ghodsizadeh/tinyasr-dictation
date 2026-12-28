@@ -1,35 +1,93 @@
-# TinyASR Dictation for macOS
+<div align="center">
 
-A native menu-bar app for English and Persian dictation. It uses AppKit and AVFoundation, with no background server, Electron, Python, FFmpeg, or network calls at runtime. The packaged [TinyASR](https://huggingface.co/TelegramMessenger/TinyASR) model runs on the CPU while you speak. Live words come from a second local helper that streams the recording. The final pass uses the entire recording held in memory. The app does not save audio or transcript history to disk.
+<img src="Assets/AppIcon.png" width="128" alt="TinyASR Dictation icon">
+
+# TinyASR Dictation
+
+**Press a shortcut, talk, and your words appear in whatever app you're using.**
+Private, offline dictation for macOS in English and Persian (فارسی).
+
+![macOS 13+](https://img.shields.io/badge/macOS-13%2B-black)
+![Swift](https://img.shields.io/badge/Swift-AppKit-F05138)
+![License: GPL v3](https://img.shields.io/badge/license-GPL--3.0-blue)
+
+</div>
+
+- **Offline.** Speech recognition runs on your Mac's CPU. The app makes no network calls, and it never saves audio or transcripts to disk.
+- **Free to run.** No account, API key or subscription.
+- **Small.** The speech model is 33 MB, and the whole app is about 41 MB. No Electron, Python or background server.
+- **Fast.** Words appear while you speak. The final transcript of a 6-second recording took 0.29 seconds on an M1.
+- **Bilingual.** Switch between English and Persian with a shortcut. Persian text runs right to left.
+
+Speech recognition is by [TinyASR](https://github.com/dkaraush/tinyasr), a compact open-source model and runtime.
+
+## Install
+
+There is no prebuilt download yet, so you build the app yourself. You need macOS 13 or later, the Xcode Command Line Tools (`xcode-select --install`) and [Rust](https://rustup.rs).
+
+```sh
+git clone https://github.com/ghodsizadeh/tinyasr-dictation.git
+cd tinyasr-dictation
+./fetch-model.sh        # download the model, about 35 MB
+./setup-signing.sh      # once per Mac: create a local signing certificate
+./build.sh --install    # build, then copy to ~/Applications
+```
+
+Then set up the app:
+
+1. Open **TinyASR Dictation** from `~/Applications`. A microphone icon appears in the menu bar.
+2. Click it, choose **Enable Pasting…**, and allow the app in **System Settings → Privacy & Security → Accessibility**. Reopen the app if macOS asks.
+3. Press the dictation shortcut once and allow microphone access.
 
 ## Use
 
-1. Open **TinyASR Dictation** in `~/Applications`. Click the microphone icon in the menu bar and choose **Enable Pasting…**. Allow it in **System Settings → Privacy & Security → Accessibility**. Quit and reopen the app if macOS asks.
-2. Press **Control–Shift–L** between recordings to switch languages, or select **English** or **فارسی** in the menu. The menu bar shows **EN** or **FA**. Focus the field where you want text and press **Control–Shift–Space** to start. On first use, allow microphone access, then press the shortcut again.
-3. The glass panel shows input levels and elapsed time. Words appear as you speak, updating about every 0.3 seconds, and can change until you stop. The pasted text comes from a separate, more accurate pass over the whole recording. Turn off **Show Live Preview** to hide the words and reduce CPU use.
-4. Press **Control–Shift–Space** again to stop and paste the complete transcript once. A take stops automatically at 90 seconds, and the clock counts down through the last 10. If you connect or disconnect a microphone while recording, the app continues with the new default input. If none is available, it transcribes what it has. If pasting isn’t possible, for example because focus moved, the panel shows the transcript with a **Copy** button for 12 seconds. Press **Esc** while recording to discard it. The menu also has **Cancel Recording** and **Copy Last Transcript** if pasting is unavailable.
+| Action | Default shortcut |
+| --- | --- |
+| Start dictating, or stop and paste | <kbd>Control</kbd> <kbd>Shift</kbd> <kbd>Space</kbd> |
+| Switch between English and Persian | <kbd>Control</kbd> <kbd>Shift</kbd> <kbd>L</kbd> |
+| Discard the recording | <kbd>Esc</kbd> |
 
-The app checks that the original app and any identifiable focused field or window are still active before pasting. It blocks pasting into secure fields and uses the system clipboard briefly for normal pasting. It then restores the previous clipboard contents, unless something else changed the clipboard meanwhile. If the previous contents are larger than 64 MB, the transcript is still pasted, but it stays on the clipboard instead. The transcript is marked as transient so clipboard managers that support the marker skip it. Others may still save it. Pressing **Copy Last Transcript** intentionally replaces the clipboard. The last transcript is held in memory until another successful recording or until you quit.
+Click where you want the text, press the shortcut and talk. Press it again to paste.
 
-Choose **Settings…** in the menu to change either shortcut. A shortcut needs Control, Option, or Command, unless it is a function key. Turn on **Hold the dictation shortcut to talk** to record only while you hold the keys. A tap shorter than 0.3 seconds is discarded. **Open at login** starts the installed app when you log in.
+The words you see while speaking are a quick draft and may change. The pasted text comes from a second, more accurate pass over the whole recording. A recording stops by itself after 90 seconds.
 
-## Build locally
+In **Settings…** you can change the shortcuts, turn on hold-to-talk, or open the app at login. Turn off **Show Live Preview** in the menu to hide the draft and use less CPU.
 
-Requires macOS 13+, Xcode or Command Line Tools, Rust, and the TinyASR CLI adapter built using the **TinyASR (optional)** section of `~/pi/pi-voice/README.md`. The helper is `~/.local/bin/pi-voice-tinyasr` by default; set `PI_VOICE_TINYASR_PATH` to override it. `build.sh` uses the same Hugging Face model cache as Pi Voice. To populate the cache, select TinyASR in Pi Voice, or fetch the two pinned assets into a separate directory:
+### If the text isn't pasted
 
-```sh
-mkdir -p models
-base=https://huggingface.co/TelegramMessenger/TinyASR/resolve/7a22af6ecb5b28aab96afb92be6b528b079a4d7d/models
-curl -fL "$base/en-fa.tzf.gz" -o models/en-fa.tzf.gz
-curl -fL "$base/silero_vad.onnx.gz" -o models/silero_vad.onnx.gz
-export TINYASR_MODELS_DIR="$PWD/models"
+The app pastes only if the field you started in is still active, and never into password fields. Otherwise it shows the transcript with a **Copy** button for 12 seconds. You can also choose **Copy Last Transcript** from the menu.
+
+## Privacy
+
+- Audio stays in memory and is discarded after transcription.
+- Only the last transcript is kept, in memory, until your next recording or until you quit.
+- Pasting uses the clipboard briefly and then restores what was there. If that was larger than 64 MB, the transcript stays on the clipboard instead.
+- The transcript is marked as transient so clipboard managers can skip it. Some may still save it.
+
+## How it works
+
+```
+microphone ─► 16 kHz audio in memory ─┬─► tinyasr-live ──────► draft words while you speak
+                                      └─► pi-voice-tinyasr ──► final transcript ─► paste
 ```
 
-```sh
-./setup-signing.sh      # once per Mac, before the first build
-./build-live-helper.sh  # optional: build.sh runs it when needed (Rust, network on first run)
-./build.sh --install     # omit --install to build without copying to ~/Applications
-./smoke-test.sh         # checks file transcription, audio levels and live words
-```
+The app is written in Swift with AppKit and AVFoundation. Two small C helpers link the TinyASR runtime and run as separate processes.
 
-The app uses a local self-signed code-signing certificate in your login Keychain. Keep that identity across rebuilds and launch the installed copy in ~/Applications. Switching from the old ad-hoc signature may require granting Accessibility once more. The app is not notarized. TinyASR runtime source: [`dkaraush/tinyasr` at `39021c5`](https://github.com/dkaraush/tinyasr/tree/39021c5372df3d311c9968583c60331e03ab097b). TinyASR, the CLI adapter, and the language pack are GPL-3.0-or-later; this build is for personal use, not a distribution package.
+| Path | Purpose |
+| --- | --- |
+| `Sources/` | The menu-bar app |
+| `native/` | The two TinyASR helpers |
+| `build-helpers.sh` | Builds the helpers; `build.sh` runs it when needed |
+| `smoke-test.sh` | Checks file transcription, audio levels and live words |
+
+### Build options
+
+- `./build.sh` without `--install` leaves the app in `build/`. Run `./smoke-test.sh` to test it.
+- `TINYASR_MODELS_DIR` sets another folder for the model files. By default the build looks in the Hugging Face cache, then in `models/`.
+- `PI_VOICE_TINYASR_PATH` uses an existing `pi-voice-tinyasr` helper instead of building one.
+
+The app is signed with a certificate created on your Mac and is not notarized. Keep the certificate between builds so macOS remembers the Accessibility permission.
+
+## License
+
+[GPL-3.0-or-later](LICENSE), the same license as the TinyASR runtime.

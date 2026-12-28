@@ -4,23 +4,30 @@ cd "$(dirname "$0")"
 
 revision=7a22af6ecb5b28aab96afb92be6b528b079a4d7d
 cache=${HF_HUB_CACHE:-${HF_HOME:-$HOME/.cache/huggingface}/hub}
-assets=${TINYASR_MODELS_DIR:-$cache/models--TelegramMessenger--TinyASR/snapshots/$revision/models}
-helper=${PI_VOICE_TINYASR_PATH:-$HOME/.local/bin/pi-voice-tinyasr}
+assets=${TINYASR_MODELS_DIR:-}
+if [[ -z "$assets" ]]; then
+    assets=$cache/models--TelegramMessenger--TinyASR/snapshots/$revision/models
+    if [[ ! -r "$assets/en-fa.tzf.gz" || ! -r "$assets/silero_vad.onnx.gz" ]]; then assets=models; fi
+fi
+helper=${PI_VOICE_TINYASR_PATH:-build/pi-voice-tinyasr}
+live=build/tinyasr-live
 app='TinyASR Dictation.app'
 
+if [[ ! -x "$live" || native/tinyasr-live.c -nt "$live" ||
+      ( -z "${PI_VOICE_TINYASR_PATH:-}" && ( ! -x "$helper" || native/tinyasr-cli.c -nt "$helper" ) ) ]]; then
+    ./build-helpers.sh
+fi
 if [[ ! -x "$helper" || ! -r "$assets/en-fa.tzf.gz" || ! -r "$assets/silero_vad.onnx.gz" ]]; then
-    printf '%s\n' 'Missing TinyASR helper or language pack. See README.md.' >&2
+    printf '%s\n' 'Missing TinyASR helper or language pack. Run ./fetch-model.sh first. See README.md.' >&2
     exit 1
 fi
 if [[ $("$helper" --version) != 'pi-voice-tinyasr 1 (TinyASR API 10)' ]]; then
-    printf '%s\n' 'Incompatible helper. Build the TinyASR API 10 helper described in README.md.' >&2
+    printf '%s\n' 'Incompatible helper. Run ./build-helpers.sh.' >&2
     exit 1
 fi
 
-live=build/tinyasr-live
-if [[ ! -x "$live" || native/tinyasr-live.c -nt "$live" ]]; then ./build-live-helper.sh; fi
 if [[ $("$live" --version) != 'tinyasr-live 1 (TinyASR API 10)' ]]; then
-    printf '%s\n' 'Incompatible live helper. Run ./build-live-helper.sh.' >&2
+    printf '%s\n' 'Incompatible live helper. Run ./build-helpers.sh.' >&2
     exit 1
 fi
 
