@@ -2,6 +2,13 @@ import AppKit
 import ApplicationServices
 import Carbon
 
+enum PasteResult {
+    case sent
+    /// Pasted, but the old clipboard was too large to keep, so the transcript stays there.
+    case sentKeepingTranscript
+    case failed(String)
+}
+
 struct PasteTarget {
     private let pid: pid_t
     private let focusedWindow: AXUIElement?
@@ -16,36 +23,37 @@ struct PasteTarget {
         focusedElement = Self.child(element, kAXFocusedUIElementAttribute)
     }
 
-    func paste(_ text: String) -> String? {
-        guard AXIsProcessTrusted() else { return "Enable Accessibility, or use Copy Last Transcript." }
+    func paste(_ text: String) -> PasteResult {
+        guard AXIsProcessTrusted() else { return .failed("Enable Accessibility, or use Copy Last Transcript.") }
         guard !IsSecureEventInputEnabled(), let current = PasteTarget(), pid == current.pid,
               Self.matches(focusedWindow, current.focusedWindow),
               Self.matches(focusedElement, current.focusedElement) else {
-            return "Typing focus changed or is protected. Use Copy Last Transcript."
+            return .failed("Typing focus changed or is protected. Use Copy Last Transcript.")
         }
         if let element = current.focusedElement {
             var subrole: CFTypeRef?
             if AXUIElementCopyAttributeValue(element, kAXSubroleAttribute as CFString, &subrole) == .success,
                subrole as? String == kAXSecureTextFieldSubrole {
-                return "Won’t paste into a password field."
+                return .failed("Won’t paste into a password field.")
             }
         }
         guard let down = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: true),
               let up = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: false) else {
-            return "Couldn’t send Paste. Use Copy Last Transcript."
+            return .failed("Couldn’t send Paste. Use Copy Last Transcript.")
         }
         let pasteboard = NSPasteboard.general
         let originalChange = pasteboard.changeCount
-        guard let saved = Self.snapshot(pasteboard), pasteboard.changeCount == originalChange else {
-            return "Couldn’t preserve the clipboard. Use Copy Last Transcript."
+        let saved = Self.snapshot(pasteboard)
+        guard pasteboard.changeCount == originalChange else {
+            return .failed("The clipboard changed. Use Copy Last Transcript.")
         }
         guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else {
-            return "Typing focus changed. Use Copy Last Transcript."
+            return .failed("Typing focus changed. Use Copy Last Transcript.")
         }
         pasteboard.clearContents()
         guard pasteboard.setString(text, forType: .string) else {
-            Self.restore(saved, to: pasteboard)
-            return "Couldn’t write to the clipboard."
+            if let saved { Self.restore(saved, to: pasteboard) }
+            return .failed("Couldn’t write to the clipboard.")
         }
         let ourChange = pasteboard.changeCount
         down.flags = .maskCommand
@@ -53,10 +61,11 @@ struct PasteTarget {
         // Target the original app rather than sending keystrokes to whichever app is active next.
         down.postToPid(pid)
         up.postToPid(pid)
+        guard let saved else { return .sentKeepingTranscript }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
             if pasteboard.changeCount == ourChange { Self.restore(saved, to: pasteboard) }
         }
-        return nil
+        return .sent
     }
 
     private static func child(_ parent: AXUIElement, _ attribute: String) -> AXUIElement? {
@@ -72,20 +81,22 @@ struct PasteTarget {
         return CFEqual(original, current)
     }
 
+    /// Returns nil when the contents are too large to hold in memory.
     private static func snapshot(_ pasteboard: NSPasteboard) -> [NSPasteboardItem]? {
         var saved: [NSPasteboardItem] = []
-        var remaining = 8 * 1024 * 1024
+        var remaining = 64 * 1024 * 1024
         guard let items = pasteboard.pasteboardItems else {
             return (pasteboard.types ?? []).isEmpty ? [] : nil
         }
         for item in items {
             let copy = NSPasteboardItem()
             for type in item.types {
-                guard let data = item.data(forType: type), data.count <= remaining,
-                      copy.setData(data, forType: type) else { return nil }
-                remaining -= data.count
+                // An app can advertise a type and then not provide it. Keep the rest.
+                guard let data = item.data(forType: type) else { continue }
+                guard data.count <= remaining else { return nil }
+                if copy.setData(data, forType: type) { remaining -= data.count }
             }
-            saved.append(copy)
+            if !copy.types.isEmpty { saved.append(copy) }
         }
         return saved
     }

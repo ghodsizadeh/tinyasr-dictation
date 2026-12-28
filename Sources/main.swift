@@ -243,7 +243,12 @@ final class DictationApp: NSObject, NSApplicationDelegate {
                     case .success(let text):
                         self.lastTranscript = text
                         if let destination {
-                            self.show(destination.paste(text) ?? "Sent transcript to the active app.")
+                            switch destination.paste(text) {
+                            case .sent: self.show("Sent transcript to the active app.")
+                            case .sentKeepingTranscript:
+                                self.show("Sent transcript. The old clipboard was too large to restore.")
+                            case .failed(let reason): self.show(reason)
+                            }
                         } else {
                             self.show("No typing target. Use Copy Last Transcript.")
                         }

@@ -9,7 +9,7 @@ A native menu-bar app for English and Persian dictation. It uses AppKit and AVFo
 3. The glass panel shows input levels and elapsed time. Drafts refresh roughly every 1.5 seconds during speech using the latest six seconds of audio. They can change as you speak. Turn off **Show Live Preview** to hide the words and reduce CPU use.
 4. Press **Control–Shift–Space** again to stop and paste the complete transcript once. A take stops automatically at 90 seconds. The menu also lets you discard a recording or **Copy Last Transcript** if pasting is unavailable.
 
-The app checks that the original app and any identifiable focused field or window are still active before pasting. It blocks pasting into secure fields and uses the system clipboard briefly for normal pasting. If the previous clipboard contents can be saved and no one changes the clipboard meanwhile, it restores them. Clipboard managers may still see the transcript. Pressing **Copy Last Transcript** intentionally replaces the clipboard. The last transcript is held in memory until another successful recording or until you quit.
+The app checks that the original app and any identifiable focused field or window are still active before pasting. It blocks pasting into secure fields and uses the system clipboard briefly for normal pasting. It then restores the previous clipboard contents, unless something else changed the clipboard meanwhile. If the previous contents are larger than 64 MB, the transcript is still pasted, but it stays on the clipboard instead. Clipboard managers may still see the transcript. Pressing **Copy Last Transcript** intentionally replaces the clipboard. The last transcript is held in memory until another successful recording or until you quit.
 
 ## Build locally
 
