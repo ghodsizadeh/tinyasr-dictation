@@ -42,6 +42,13 @@ trap 'rm -rf "$stage"' EXIT
 contents="$stage/$app/Contents"
 mkdir -p "$contents/MacOS" "$contents/Resources"
 cp Info.plist "$contents/Info.plist"
+icons="$stage/AppIcon.iconset"
+mkdir "$icons"
+for size in 16 32 128 256 512; do
+    sips -z "$size" "$size" Assets/AppIcon.png --out "$icons/icon_${size}x${size}.png" >/dev/null
+    sips -z "$((size * 2))" "$((size * 2))" Assets/AppIcon.png --out "$icons/icon_${size}x${size}@2x.png" >/dev/null
+done
+iconutil -c icns "$icons" -o "$contents/Resources/AppIcon.icns"
 cp "$helper" "$contents/MacOS/pi-voice-tinyasr"
 gzip -dc "$assets/en-fa.tzf.gz" > "$contents/Resources/en-fa.tzf"
 gzip -dc "$assets/silero_vad.onnx.gz" > "$contents/Resources/silero_vad.onnx"
