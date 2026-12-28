@@ -251,10 +251,12 @@ final class DictationApp: NSObject, NSApplicationDelegate {
                             case .sent: self.show("Sent transcript to the active app.")
                             case .sentKeepingTranscript:
                                 self.show("Sent transcript. The old clipboard was too large to restore.")
-                            case .failed(let reason): self.show(reason)
+                            case .failed(let heading, let reason):
+                                self.showUnpasted(text, heading: heading, reason: reason)
                             }
                         } else {
-                            self.show("No typing target. Use Copy Last Transcript.")
+                            self.showUnpasted(text, heading: "No text field",
+                                              reason: "No typing target. Use Copy Last Transcript.")
                         }
                     case .failure(let error):
                         self.show("Transcription failed: \(error.localizedDescription)")
@@ -264,6 +266,11 @@ final class DictationApp: NSObject, NSApplicationDelegate {
         } catch {
             show("Microphone: \(error.localizedDescription)")
         }
+    }
+
+    private func showUnpasted(_ text: String, heading: String, reason: String) {
+        show(reason)
+        preview.offerCopy(heading, text) { [weak self] in self?.copyTranscript() }
     }
 
     private func show(_ message: String) {

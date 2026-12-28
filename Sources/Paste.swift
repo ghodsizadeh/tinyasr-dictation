@@ -6,7 +6,7 @@ enum PasteResult {
     case sent
     /// Pasted, but the old clipboard was too large to keep, so the transcript stays there.
     case sentKeepingTranscript
-    case failed(String)
+    case failed(String, reason: String)
 }
 
 struct PasteTarget {
@@ -24,36 +24,36 @@ struct PasteTarget {
     }
 
     func paste(_ text: String) -> PasteResult {
-        guard AXIsProcessTrusted() else { return .failed("Enable Accessibility, or use Copy Last Transcript.") }
+        guard AXIsProcessTrusted() else { return .failed("Pasting is off", reason: "Enable Accessibility, or use Copy Last Transcript.") }
         guard !IsSecureEventInputEnabled(), let current = PasteTarget(), pid == current.pid,
               Self.matches(focusedWindow, current.focusedWindow),
               Self.matches(focusedElement, current.focusedElement) else {
-            return .failed("Typing focus changed or is protected. Use Copy Last Transcript.")
+            return .failed("Focus changed", reason: "Typing focus changed or is protected. Use Copy Last Transcript.")
         }
         if let element = current.focusedElement {
             var subrole: CFTypeRef?
             if AXUIElementCopyAttributeValue(element, kAXSubroleAttribute as CFString, &subrole) == .success,
                subrole as? String == kAXSecureTextFieldSubrole {
-                return .failed("Won’t paste into a password field.")
+                return .failed("Password field", reason: "Won’t paste into a password field.")
             }
         }
         guard let down = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: true),
               let up = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: false) else {
-            return .failed("Couldn’t send Paste. Use Copy Last Transcript.")
+            return .failed("Couldn’t paste", reason: "Couldn’t send Paste. Use Copy Last Transcript.")
         }
         let pasteboard = NSPasteboard.general
         let originalChange = pasteboard.changeCount
         let saved = Self.snapshot(pasteboard)
         guard pasteboard.changeCount == originalChange else {
-            return .failed("The clipboard changed. Use Copy Last Transcript.")
+            return .failed("Couldn’t paste", reason: "The clipboard changed. Use Copy Last Transcript.")
         }
         guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else {
-            return .failed("Typing focus changed. Use Copy Last Transcript.")
+            return .failed("Focus changed", reason: "Typing focus changed. Use Copy Last Transcript.")
         }
         pasteboard.clearContents()
         guard pasteboard.setString(text, forType: .string) else {
             if let saved { Self.restore(saved, to: pasteboard) }
-            return .failed("Couldn’t write to the clipboard.")
+            return .failed("Couldn’t paste", reason: "Couldn’t write to the clipboard.")
         }
         let ourChange = pasteboard.changeCount
         down.flags = .maskCommand

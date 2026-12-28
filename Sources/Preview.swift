@@ -24,7 +24,12 @@ private func glassSurface(_ content: NSView, radius: CGFloat) -> NSView {
     return blur
 }
 
-final class Preview {
+/// Works on the first click, because the panel never becomes key.
+private final class PanelButton: NSButton {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
+final class Preview: NSObject {
     private let canvas = NSView(frame: NSRect(x: 0, y: 0, width: 500, height: 220))
     private let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
                                 backing: .buffered, defer: true)
@@ -36,6 +41,8 @@ final class Preview {
     private let detail = NSTextField(wrappingLabelWithString: "")
     private let clock = NSTextField(labelWithString: "")
     private let icon = NSImageView()
+    private let copyButton = PanelButton(title: "Copy", target: nil, action: #selector(copyPressed))
+    private var onCopy: (() -> Void)?
     private let wave = NSView(frame: NSRect(x: 75, y: 9, width: 118, height: 34))
     private let bars = (0..<23).map { _ in CALayer() }
     private var levels = Array(repeating: CGFloat.zero, count: 23)
@@ -43,7 +50,8 @@ final class Preview {
     private var working = false
     private var reduce: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
 
-    init() {
+    override init() {
+        super.init()
         panel.level = .floating
         panel.ignoresMouseEvents = true
         panel.hidesOnDeactivate = false
@@ -67,7 +75,15 @@ final class Preview {
         caption.addSubview(detail)
         icon.symbolConfiguration = .init(pointSize: 16, weight: .semibold)
         icon.frame = NSRect(x: 15, y: 14, width: 23, height: 24)
-        for view in [title, clock, icon, wave] as [NSView] { strip.addSubview(view) }
+        for view in [title, clock, icon, wave, copyButton] as [NSView] { strip.addSubview(view) }
+        copyButton.target = self
+        copyButton.isBordered = false
+        copyButton.font = .systemFont(ofSize: 13, weight: .semibold)
+        copyButton.contentTintColor = .white
+        copyButton.wantsLayer = true
+        copyButton.layer?.cornerRadius = 14
+        copyButton.layer?.backgroundColor = NSColor(white: 1, alpha: 0.2).cgColor
+        copyButton.isHidden = true
         wave.wantsLayer = true
         for (i, bar) in bars.enumerated() {
             bar.position = CGPoint(x: 4 + i * 5, y: 17)
@@ -93,22 +109,34 @@ final class Preview {
         layer.add(fade, forKey: "fade")
     }
 
-    func show(_ heading: String, _ text: String = "", listening: Bool = false, busy: Bool = false) {
+    /// Show a transcript that couldn't be pasted, with a button to copy it.
+    func offerCopy(_ heading: String, _ transcript: String, action: @escaping () -> Void) {
+        show(heading, transcript.count > 140 ? transcript.prefix(139) + "…" : transcript, copy: action)
+    }
+
+    @objc private func copyPressed() { onCopy?() }
+
+    func show(_ heading: String, _ text: String = "", listening: Bool = false, busy: Bool = false,
+              copy: (() -> Void)? = nil) {
         dismiss?.invalidate()
+        onCopy = copy
+        copyButton.isHidden = copy == nil
+        panel.ignoresMouseEvents = copy == nil
         guard let screen = NSScreen.main?.visibleFrame else { return }
         let entering = !panel.isVisible
         let success = heading.hasPrefix("✓")
         let active = listening || busy
         let newState = entering || working != busy || wave.isHidden == active
         working = busy
-        let symbol = listening ? "mic.fill" : busy ? "sparkle" : success ? "checkmark.circle.fill" : "waveform"
+        let symbol = listening ? "mic.fill" : busy ? "sparkle" : copy != nil ? "exclamationmark.circle.fill" : success ? "checkmark.circle.fill" : "waveform"
         icon.image = NSImage(systemSymbolName: symbol, accessibilityDescription: heading)
         icon.contentTintColor = listening ? .systemRed : success ? .systemGreen : .labelColor
         title.stringValue = listening ? (heading.contains("فارسی") ? "FA" : "EN") :
             busy ? "Finishing" : success ? "Sent" : heading
         title.sizeToFit()
         title.setFrameOrigin(NSPoint(x: 41, y: round((52 - title.frame.height) / 2)))
-        let width = listening ? 268 : busy ? 254 : max(120, title.frame.width + 62)
+        let width = listening ? 268 : busy ? 254 : max(120, title.frame.width + (copy == nil ? 62 : 131))
+        copyButton.frame = NSRect(x: width - 74, y: 12, width: 62, height: 28)
         pill.frame = NSRect(x: round((500 - width) / 2), y: 22, width: width, height: 52)
         wave.frame.origin.x = busy ? 118 : 75
         wave.isHidden = !active
@@ -137,7 +165,7 @@ final class Preview {
         let firstCaption = bubble.superview == nil || entering
         if text.isEmpty { bubble.removeFromSuperview() }
         else if bubble.superview == nil { canvas.addSubview(bubble) }
-        detail.stringValue = String(text.suffix(100))
+        detail.stringValue = copy == nil ? String(text.suffix(100)) : text
         if !text.isEmpty {
             let w = min(376, max(110, ceil((detail.stringValue as NSString).size(withAttributes: [.font: detail.font!]).width) + 24))
             let h = min(82, ceil(detail.cell!.cellSize(forBounds: NSRect(x: 0, y: 0, width: w, height: 200)).height))
@@ -151,7 +179,7 @@ final class Preview {
         if newState { reveal(pill) }
         if firstCaption && !text.isEmpty { reveal(bubble) }
         if !active {
-            dismiss = Timer.scheduledTimer(withTimeInterval: text.isEmpty ? 1.6 : 5, repeats: false) { [weak self] _ in self?.hide() }
+            dismiss = Timer.scheduledTimer(withTimeInterval: copy != nil ? 12 : text.isEmpty ? 1.6 : 5, repeats: false) { [weak self] _ in self?.hide() }
         }
     }
 
