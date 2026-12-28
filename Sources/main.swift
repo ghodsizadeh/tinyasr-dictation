@@ -27,7 +27,16 @@ final class DictationApp: NSObject, NSApplicationDelegate {
     private var decoding = false
     private var requestingMicAccess = false
     private var lastTranscript = ""
-    private let shortcut = "⌃⇧Space"
+    private var dictationShortcut = Shortcut.load("dictationShortcut", default: .defaultDictation)
+    private var languageShortcut = Shortcut.load("languageShortcut", default: .defaultLanguage)
+    private var shortcut: String { dictationShortcut.title }
+    private var readyMessage: String { "Press \(shortcut) to dictate" }
+    private lazy var settings = SettingsWindow(
+        dictation: dictationShortcut, language: languageShortcut,
+        onListening: { [weak self] listening in
+            if listening { self?.unregisterShortcuts() } else { self?.registerShortcuts() }
+        },
+        apply: { [weak self] in self?.changeShortcuts(dictation: $0, language: $1) ?? false })
     private var language = Language(rawValue: UserDefaults.standard.string(forKey: "language") ?? "") ?? .en
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -58,6 +67,9 @@ final class DictationApp: NSObject, NSApplicationDelegate {
         let access = NSMenuItem(title: "Enable Pasting…", action: #selector(requestAccessibility), keyEquivalent: "")
         access.target = self
         menu.addItem(access)
+        let preferences = NSMenuItem(title: "Settings…", action: #selector(openSettings), keyEquivalent: ",")
+        preferences.target = self
+        menu.addItem(preferences)
         let quit = NSMenuItem(title: "Quit TinyASR Dictation", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         quit.target = NSApp
         menu.addItem(quit)
@@ -65,13 +77,12 @@ final class DictationApp: NSObject, NSApplicationDelegate {
 
         let registered = installHotKey()
         toggle.toolTip = registered ? shortcut : "The global shortcut could not be registered."
-        show(registered ? "Press \(shortcut) to dictate" : "Shortcut unavailable. Start from this menu.")
+        show(registered ? readyMessage : "Shortcut unavailable. Start from this menu.")
     }
 
     func applicationWillTerminate(_ notification: Notification) {
         cancelRecording()
-        if let languageKey { UnregisterEventHotKey(languageKey) }
-        if let hotKey { UnregisterEventHotKey(hotKey) }
+        unregisterShortcuts()
         if let hotKeyHandler { RemoveEventHandler(hotKeyHandler) }
     }
 
@@ -94,22 +105,53 @@ final class DictationApp: NSObject, NSApplicationDelegate {
             return noErr
         }, 1, &event, Unmanaged.passUnretained(self).toOpaque(), &hotKeyHandler)
         guard handlerStatus == noErr else { return false }
-        if RegisterEventHotKey(UInt32(kVK_ANSI_L), UInt32(controlKey | shiftKey),
-                               EventHotKeyID(signature: 0x54415352, id: 2), appTarget, 0, &languageKey) == noErr {
-            switchItem.title = "Switch Language · ⌃⇧L"
-        }
-        let identifier = EventHotKeyID(signature: 0x54415352, id: 1) // TASR
-        return RegisterEventHotKey(UInt32(kVK_Space), UInt32(controlKey | shiftKey), identifier,
-                                   appTarget, 0, &hotKey) == noErr
+        return registerShortcuts().dictation
     }
+
+    @discardableResult
+    private func registerShortcuts() -> (dictation: Bool, language: Bool) {
+        unregisterShortcuts()
+        let first = register(dictationShortcut, id: 1, &hotKey)
+        let second = register(languageShortcut, id: 2, &languageKey)
+        switchItem.title = second ? "Switch Language · \(languageShortcut.title)" : "Switch Language"
+        return (first, second)
+    }
+
+    private func register(_ shortcut: Shortcut, id: UInt32, _ key: inout EventHotKeyRef?) -> Bool {
+        RegisterEventHotKey(shortcut.keyCode, shortcut.modifiers, EventHotKeyID(signature: 0x54415352, id: id), // TASR
+                            GetApplicationEventTarget(), 0, &key) == noErr
+    }
+
+    private func unregisterShortcuts() {
+        if let hotKey { UnregisterEventHotKey(hotKey) }
+        if let languageKey { UnregisterEventHotKey(languageKey) }
+        hotKey = nil
+        languageKey = nil
+    }
+
+    private func changeShortcuts(dictation: Shortcut, language: Shortcut) -> Bool {
+        let previous = (dictationShortcut, languageShortcut)
+        (dictationShortcut, languageShortcut) = (dictation, language)
+        guard registerShortcuts() == (true, true) else {
+            (dictationShortcut, languageShortcut) = previous
+            registerShortcuts()
+            return false
+        }
+        dictation.save("dictationShortcut")
+        language.save("languageShortcut")
+        toggle.toolTip = shortcut
+        if recording == nil && !decoding { show(readyMessage) }
+        return true
+    }
+
+    @objc private func openSettings() { settings.open() }
 
     /// Claim Esc only while recording, so other apps keep it the rest of the time.
     private func captureEscape(_ on: Bool) {
         if let escapeKey { UnregisterEventHotKey(escapeKey) }
         escapeKey = nil
         guard on else { return }
-        RegisterEventHotKey(UInt32(kVK_Escape), 0, EventHotKeyID(signature: 0x54415352, id: 3),
-                            GetApplicationEventTarget(), 0, &escapeKey)
+        _ = register(Shortcut(keyCode: UInt32(kVK_Escape), modifiers: 0), id: 3, &escapeKey)
     }
 
     @objc private func togglePreview() {
@@ -294,7 +336,7 @@ final class DictationApp: NSObject, NSApplicationDelegate {
         } else if recording == nil {
             if message.hasPrefix("Sent transcript") {
                 preview.show("✓  Sent to active app")
-            } else if message.hasPrefix("Press ") {
+            } else if message == readyMessage {
                 preview.show("Ready · " + language.title, AXIsProcessTrusted() ? message : "Choose Enable Pasting… in the microphone menu to allow automatic paste.")
             } else if message.count < 36 {
                 preview.show(message)

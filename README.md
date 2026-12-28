@@ -11,6 +11,8 @@ A native menu-bar app for English and Persian dictation. It uses AppKit and AVFo
 
 The app checks that the original app and any identifiable focused field or window are still active before pasting. It blocks pasting into secure fields and uses the system clipboard briefly for normal pasting. It then restores the previous clipboard contents, unless something else changed the clipboard meanwhile. If the previous contents are larger than 64 MB, the transcript is still pasted, but it stays on the clipboard instead. The transcript is marked as transient so clipboard managers that support the marker skip it. Others may still save it. Pressing **Copy Last Transcript** intentionally replaces the clipboard. The last transcript is held in memory until another successful recording or until you quit.
 
+Choose **Settings…** in the menu to change either shortcut. A shortcut needs Control, Option, or Command, unless it is a function key.
+
 ## Build locally
 
 Requires macOS 13+, Xcode or Command Line Tools, and the TinyASR CLI adapter built using the **TinyASR (optional)** section of `~/pi/pi-voice/README.md`. The helper is `~/.local/bin/pi-voice-tinyasr` by default; set `PI_VOICE_TINYASR_PATH` to override it. `build.sh` uses the same Hugging Face model cache as Pi Voice. To populate the cache, select TinyASR in Pi Voice, or fetch the two pinned assets into a separate directory:
