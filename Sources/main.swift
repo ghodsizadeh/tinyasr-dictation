@@ -8,7 +8,7 @@ final class DictationApp: NSObject, NSApplicationDelegate {
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let status = NSMenuItem(title: "Ready", action: nil, keyEquivalent: "")
     private let toggle = NSMenuItem(title: "Start Dictation", action: #selector(toggleRecording), keyEquivalent: "")
-    private let cancel = NSMenuItem(title: "Cancel Recording", action: #selector(cancelRecording), keyEquivalent: "")
+    private let cancel = NSMenuItem(title: "Cancel Recording · Esc", action: #selector(cancelRecording), keyEquivalent: "")
     private let copy = NSMenuItem(title: "Copy Last Transcript", action: #selector(copyTranscript), keyEquivalent: "")
     private var languageItems: [NSMenuItem] = []
     private var drafting = false
@@ -18,6 +18,7 @@ final class DictationApp: NSObject, NSApplicationDelegate {
     private let switchItem = NSMenuItem(title: "Switch Language", action: #selector(switchLanguage), keyEquivalent: "")
     private let previewItem = NSMenuItem(title: "Show Live Preview", action: #selector(togglePreview), keyEquivalent: "")
     private var hotKey: EventHotKeyRef?
+    private var escapeKey: EventHotKeyRef?
     private var hotKeyHandler: EventHandlerRef?
     private var recording: AudioCapture?
     private var target: PasteTarget?
@@ -88,6 +89,7 @@ final class DictationApp: NSObject, NSApplicationDelegate {
             DispatchQueue.main.async {
                 if id == 1 { app.toggleRecording() }
                 if id == 2 { app.switchLanguage() }
+                if id == 3 { app.cancelRecording() }
             }
             return noErr
         }, 1, &event, Unmanaged.passUnretained(self).toOpaque(), &hotKeyHandler)
@@ -99,6 +101,15 @@ final class DictationApp: NSObject, NSApplicationDelegate {
         let identifier = EventHotKeyID(signature: 0x54415352, id: 1) // TASR
         return RegisterEventHotKey(UInt32(kVK_Space), UInt32(controlKey | shiftKey), identifier,
                                    appTarget, 0, &hotKey) == noErr
+    }
+
+    /// Claim Esc only while recording, so other apps keep it the rest of the time.
+    private func captureEscape(_ on: Bool) {
+        if let escapeKey { UnregisterEventHotKey(escapeKey) }
+        escapeKey = nil
+        guard on else { return }
+        RegisterEventHotKey(UInt32(kVK_Escape), 0, EventHotKeyID(signature: 0x54415352, id: 3),
+                            GetApplicationEventTarget(), 0, &escapeKey)
     }
 
     @objc private func togglePreview() {
@@ -169,6 +180,7 @@ final class DictationApp: NSObject, NSApplicationDelegate {
         do {
             try capture.start()
             recording = capture
+            captureEscape(true)
             let start = ProcessInfo.processInfo.systemUptime
             let choice = recordingLanguage
             let heading = "Listening · " + choice.title
@@ -212,6 +224,7 @@ final class DictationApp: NSObject, NSApplicationDelegate {
 
     @objc private func cancelRecording() {
         guard let recording else { return }
+        captureEscape(false)
         preview.hide()
         pump?.invalidate()
         pump = nil
@@ -225,6 +238,7 @@ final class DictationApp: NSObject, NSApplicationDelegate {
 
     private func stopAndDecode() {
         guard let recording else { return }
+        captureEscape(false)
         pump?.invalidate()
         pump = nil
         limitTimer?.invalidate()
