@@ -121,6 +121,14 @@ final class Preview: NSObject {
         show(heading, transcript.count > 140 ? transcript.prefix(139) + "…" : transcript, copy: action)
     }
 
+    /// Keep the latest words that fit, without cutting one in half.
+    private static func tail(_ text: String) -> String {
+        guard text.count > 120 else { return text }
+        let end = text.suffix(119)
+        guard let space = end.firstIndex(of: " ") else { return "…" + end }
+        return "…" + end[end.index(after: space)...]
+    }
+
     @objc private func copyPressed() { onCopy?() }
 
     func show(_ heading: String, _ text: String = "", listening: Bool = false, busy: Bool = false,
@@ -172,7 +180,7 @@ final class Preview: NSObject {
         let firstCaption = bubble.superview == nil || entering
         if text.isEmpty { bubble.removeFromSuperview() }
         else if bubble.superview == nil { canvas.addSubview(bubble) }
-        detail.stringValue = copy == nil ? String(text.suffix(100)) : text
+        detail.stringValue = copy == nil ? Self.tail(text) : text
         if !text.isEmpty {
             let w = min(376, max(110, ceil((detail.stringValue as NSString).size(withAttributes: [.font: detail.font!]).width) + 24))
             let h = min(82, ceil(detail.cell!.cellSize(forBounds: NSRect(x: 0, y: 0, width: w, height: 200)).height))

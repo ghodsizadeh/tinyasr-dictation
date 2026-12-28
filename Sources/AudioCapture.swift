@@ -4,6 +4,7 @@ import Foundation
 /// Converts hardware-rate buffers into mono 16 kHz Float32 PCM for TinyASR.
 final class PCM16kBuffer {
     static let sampleRate = 16_000
+    static let draftSeconds = 15
     private var converter: AVAudioConverter
     private let limit: Int
     private let lock = NSLock()
@@ -63,7 +64,7 @@ final class PCM16kBuffer {
         lock.lock()
         defer { lock.unlock() }
         defer { peak = 0 }
-        return (peak, draft ? Data(pcm.suffix(6 * 64000)) : Data())
+        return (peak, draft ? Data(pcm.suffix(Self.draftSeconds * Self.sampleRate * MemoryLayout<Float>.size)) : Data())
     }
 
     func finish() throws -> Data {
