@@ -17,6 +17,13 @@ if [[ $("$helper" --version) != 'pi-voice-tinyasr 1 (TinyASR API 10)' ]]; then
     exit 1
 fi
 
+live=build/tinyasr-live
+if [[ ! -x "$live" || native/tinyasr-live.c -nt "$live" ]]; then ./build-live-helper.sh; fi
+if [[ $("$live" --version) != 'tinyasr-live 1 (TinyASR API 10)' ]]; then
+    printf '%s\n' 'Incompatible live helper. Run ./build-live-helper.sh.' >&2
+    exit 1
+fi
+
 verify() {
     local digest
     digest=$(shasum -a 256 "$1")
@@ -50,12 +57,14 @@ for size in 16 32 128 256 512; do
 done
 iconutil -c icns "$icons" -o "$contents/Resources/AppIcon.icns"
 cp "$helper" "$contents/MacOS/pi-voice-tinyasr"
+cp "$live" "$contents/MacOS/tinyasr-live"
 gzip -dc "$assets/en-fa.tzf.gz" > "$contents/Resources/en-fa.tzf"
 gzip -dc "$assets/silero_vad.onnx.gz" > "$contents/Resources/silero_vad.onnx"
 
 xcrun swiftc -swift-version 5 -target "$(uname -m)-apple-macos13.0" -Osize \
     Sources/*.swift -o "$contents/MacOS/TinyASRDictation"
 codesign --force --sign - --timestamp=none "$contents/MacOS/pi-voice-tinyasr"
+codesign --force --sign - --timestamp=none "$contents/MacOS/tinyasr-live"
 codesign --force --sign "$identity" --timestamp=none -r="designated => $requirement" "$stage/$app"
 codesign --verify -R="$requirement" "$stage/$app"
 codesign --verify --deep --strict "$stage/$app"

@@ -4,7 +4,6 @@ import Foundation
 /// Converts hardware-rate buffers into mono 16 kHz Float32 PCM for TinyASR.
 final class PCM16kBuffer {
     static let sampleRate = 16_000
-    static let draftSeconds = 15
     private var converter: AVAudioConverter
     private let limit: Int
     private let lock = NSLock()
@@ -60,11 +59,12 @@ final class PCM16kBuffer {
         pcm.append(UnsafeRawPointer(samples).assumingMemoryBound(to: UInt8.self), count: count)
     }
 
-    func poll(draft: Bool) -> (Float, Data) {
+    /// The peak since the last poll, and the audio recorded after a byte offset.
+    func poll(from offset: Int) -> (Float, Data) {
         lock.lock()
         defer { lock.unlock() }
         defer { peak = 0 }
-        return (peak, draft ? Data(pcm.suffix(Self.draftSeconds * Self.sampleRate * MemoryLayout<Float>.size)) : Data())
+        return (peak, Data(pcm.dropFirst(offset)))
     }
 
     func finish() throws -> Data {
@@ -141,8 +141,8 @@ final class AudioCapture {
         }
     }
 
-    func poll(draft: Bool) -> (Float, Data) {
-        buffer?.poll(draft: draft) ?? (0, Data())
+    func poll(from offset: Int) -> (Float, Data) {
+        buffer?.poll(from: offset) ?? (0, Data())
     }
 
     func stop() throws -> Data {
@@ -155,27 +155,19 @@ final class AudioCapture {
     }
 
     // Smoke-test the same converter as live recording, without microphone permissions.
-    static func readFile(_ url: URL, testDraft: Language? = nil) throws -> Data {
+    static func readFile(_ url: URL, checkLevels: Bool = false) throws -> Data {
         let file = try AVAudioFile(forReading: url)
         guard Double(file.length) / file.processingFormat.sampleRate <= Double(maxSeconds),
               let chunk = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 2048) else {
             throw DictationError("Test audio must be at most \(maxSeconds) seconds.")
         }
         let buffer = try PCM16kBuffer(inputFormat: file.processingFormat, maxSeconds: maxSeconds)
-        var tested = false
         while file.framePosition < file.length {
             try file.read(into: chunk)
             if chunk.frameLength == 0 { break }
             buffer.append(chunk)
-            if let testDraft, !tested, Double(file.framePosition) >= file.processingFormat.sampleRate * 1.25 {
-                let (peak, draft) = buffer.poll(draft: true)
-                guard peak > 0.003, try !TinyASR.transcribe(draft, language: testDraft).isEmpty else {
-                    throw DictationError("Missing input levels or draft.")
-                }
-                tested = true
-            }
         }
-        if testDraft != nil && !tested { throw DictationError("Audio too short for draft.") }
+        if checkLevels && buffer.poll(from: .max).0 <= 0.003 { throw DictationError("Missing input levels.") }
         return try buffer.finish()
     }
 }

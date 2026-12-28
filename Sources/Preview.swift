@@ -47,6 +47,9 @@ final class Preview: NSObject {
     private lazy var bubble = glassSurface(caption, radius: 23)
     private let title = NSTextField(labelWithString: "")
     private let detail = NSTextField(wrappingLabelWithString: "")
+    /// Clips live captions to the latest lines.
+    private let captionClip = NSView()
+    private let captionFade = CAGradientLayer()
     private let clock = NSTextField(labelWithString: "")
     private let icon = NSImageView()
     private let copyButton = PanelButton(title: "Copy", target: nil, action: #selector(copyPressed))
@@ -80,7 +83,12 @@ final class Preview: NSObject {
         detail.alignment = .center
         detail.maximumNumberOfLines = 4
         detail.lineBreakMode = .byWordWrapping
-        caption.addSubview(detail)
+        captionClip.wantsLayer = true
+        captionClip.layer?.masksToBounds = true
+        captionClip.addSubview(detail)
+        caption.addSubview(captionClip)
+        captionFade.colors = [NSColor.black.cgColor, NSColor.black.cgColor, NSColor.clear.cgColor]
+        captionFade.locations = [0, 0.75, 1]
         icon.symbolConfiguration = .init(pointSize: 16, weight: .semibold)
         icon.frame = NSRect(x: 15, y: 14, width: 23, height: 24)
         for view in [title, clock, icon, wave, copyButton] as [NSView] { strip.addSubview(view) }
@@ -122,18 +130,43 @@ final class Preview: NSObject {
         show(heading, transcript.count > 140 ? transcript.prefix(139) + "…" : transcript, copy: action)
     }
 
-    /// Keep the latest words that fit, without cutting one in half.
-    private static func tail(_ text: String) -> String {
-        guard text.count > 120 else { return text }
-        let end = text.suffix(119)
-        guard let space = end.firstIndex(of: " ") else { return "…" + end }
-        return "…" + end[end.index(after: space)...]
+    /// Show words as they are recognized. The width is fixed and full lines scroll up,
+    /// so words you have already read stay where they are.
+    func showLive(_ text: LiveText, rightToLeft: Bool) {
+        guard panel.isVisible, !text.isEmpty else { return }
+        let style = NSMutableParagraphStyle()
+        style.alignment = rightToLeft ? .right : .left
+        style.baseWritingDirection = rightToLeft ? .rightToLeft : .leftToRight
+        let font = detail.font!
+        let line = NSMutableAttributedString()
+        for (part, alpha) in [(text.settled, 1), (text.tail, 0.65)] as [(String, CGFloat)] where !part.isEmpty {
+            line.append(NSAttributedString(string: (line.length == 0 ? "" : " ") + part, attributes: [
+                .font: font, .foregroundColor: NSColor(white: 1, alpha: alpha), .paragraphStyle: style]))
+        }
+        detail.maximumNumberOfLines = 0
+        detail.attributedStringValue = line
+        let width: CGFloat = 376
+        let full = ceil(detail.cell!.cellSize(forBounds: NSRect(x: 0, y: 0, width: width, height: 10_000)).height)
+        let visible = min(full, 3 * ceil(font.ascender - font.descender + font.leading))
+        let entering = bubble.superview == nil
+        bubble.frame = NSRect(x: 42, y: 84, width: width + 40, height: visible + 26)
+        captionClip.frame = NSRect(x: 20, y: 13, width: width, height: visible)
+        detail.frame = NSRect(x: 0, y: 0, width: width, height: full)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        captionFade.frame = captionClip.bounds
+        captionClip.layer?.mask = full > visible ? captionFade : nil
+        CATransaction.commit()
+        if entering {
+            canvas.addSubview(bubble)
+            reveal(bubble)
+        }
     }
 
     @objc private func copyPressed() { onCopy?() }
 
     func show(_ heading: String, _ text: String = "", listening: Bool = false, busy: Bool = false,
-              copy: (() -> Void)? = nil) {
+              keepCaption: Bool = false, copy: (() -> Void)? = nil) {
         dismiss?.invalidate()
         onCopy = copy
         copyButton.isHidden = copy == nil
@@ -180,14 +213,18 @@ final class Preview: NSObject {
             }
         }
         let firstCaption = bubble.superview == nil || entering
-        if text.isEmpty { bubble.removeFromSuperview() }
+        if text.isEmpty { if !keepCaption { bubble.removeFromSuperview() } }
         else if bubble.superview == nil { canvas.addSubview(bubble) }
-        detail.stringValue = copy == nil ? Self.tail(text) : text
         if !text.isEmpty {
+            captionClip.layer?.mask = nil
+            detail.maximumNumberOfLines = 4
+            detail.alignment = .center
+            detail.stringValue = text
             let w = min(376, max(110, ceil((detail.stringValue as NSString).size(withAttributes: [.font: detail.font!]).width) + 24))
             let h = min(82, ceil(detail.cell!.cellSize(forBounds: NSRect(x: 0, y: 0, width: w, height: 200)).height))
             bubble.frame = NSRect(x: round((460 - w) / 2), y: 84, width: w + 40, height: h + 26)
-            detail.frame = NSRect(x: 20, y: 13, width: w, height: h)
+            captionClip.frame = NSRect(x: 20, y: 13, width: w, height: h)
+            detail.frame = captionClip.bounds
         }
         if entering {
             panel.setFrameOrigin(NSPoint(x: screen.midX - 250, y: screen.minY + 6))

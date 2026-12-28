@@ -11,6 +11,8 @@ say -o "$work/spoken.aiff" 'Hello, this is a local transcription test.'
 text=$("$app/Contents/MacOS/TinyASRDictation" --transcribe-file en "$work/spoken.aiff")
 printf '%s\n' "$text"
 grep -Eiq 'local transcription test' <<< "$text"
-draft_test=$("$app/Contents/MacOS/TinyASRDictation" --test-draft en "$work/spoken.aiff")
-[[ "$draft_test" == "$text" ]]
-echo 'Input levels, early draft and unchanged final transcript verified.'
+live=$("$app/Contents/MacOS/TinyASRDictation" --test-live en "$work/spoken.aiff")
+printf '%s\n' "$live"
+(( $(wc -l <<< "$live") >= 3 ))
+grep -Eiq 'local transcription' <<< "$live"
+echo 'Input levels, live words and final transcript verified.'

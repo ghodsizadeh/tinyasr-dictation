@@ -11,7 +11,8 @@ final class DictationApp: NSObject, NSApplicationDelegate {
     private let cancel = NSMenuItem(title: "Cancel Recording · Esc", action: #selector(cancelRecording), keyEquivalent: "")
     private let copy = NSMenuItem(title: "Copy Last Transcript", action: #selector(copyTranscript), keyEquivalent: "")
     private var languageItems: [NSMenuItem] = []
-    private var drafting = false
+    private var live: LiveTranscriber?
+    private var liveFailed = false
     private var pump: Timer?
     private var languageKey: EventHotKeyRef?
     private let preview = Preview()
@@ -258,28 +259,14 @@ final class DictationApp: NSObject, NSApplicationDelegate {
             let choice = recordingLanguage
             let heading = "Listening · " + choice.title
             preview.show(heading, listening: true)
-            var nextDraft = 1.25
-            var heardAudio = false
+            liveFailed = false
             let timer = Timer(timeInterval: 0.075, repeats: true) { [weak self] _ in
                 guard let self, self.recording === capture else { return }
                 let elapsed = ProcessInfo.processInfo.systemUptime - start
-                let due = elapsed >= nextDraft && !self.drafting && self.previewItem.state == .on
-                let (peak, audio) = capture.poll(draft: due && heardAudio)
+                self.updateLive(language: choice)
+                let (peak, audio) = capture.poll(from: self.live?.bytesSent ?? .max)
+                self.live?.feed(audio)
                 self.preview.update(peak, seconds: Int(elapsed), limit: AudioCapture.maxSeconds)
-                if peak > 0.003 { heardAudio = true }
-                guard !audio.isEmpty else { return }
-                nextDraft = elapsed + 1.5
-                heardAudio = false
-                self.drafting = true
-                DispatchQueue.global(qos: .utility).async {
-                    let draft = try? TinyASR.transcribe(audio, language: choice)
-                    DispatchQueue.main.async {
-                        self.drafting = false
-                        guard self.recording === capture, self.previewItem.state == .on,
-                              let draft, !draft.isEmpty else { return }
-                        self.preview.show(heading, draft, listening: true)
-                    }
-                }
             }
             pump = timer
             RunLoop.main.add(timer, forMode: .common)
@@ -295,8 +282,29 @@ final class DictationApp: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// Start or stop live words to match the menu, including in the middle of a recording.
+    private func updateLive(language: Language) {
+        guard previewItem.state == .on else { stopLive(); return }
+        guard live == nil, !liveFailed else { return }
+        // Live words are a preview only. If they fail, the final transcript is unaffected.
+        do {
+            let next = try LiveTranscriber(language: language)
+            next.onUpdate = { [weak self, weak next] text in
+                guard let self, let next, self.live === next else { return }
+                self.preview.showLive(text, rightToLeft: language == .fa)
+            }
+            live = next
+        } catch { liveFailed = true }
+    }
+
+    private func stopLive() {
+        live?.stop()
+        live = nil
+    }
+
     @objc private func cancelRecording() {
         guard let recording else { return }
+        stopLive()
         captureEscape(false)
         preview.hide()
         pump?.invalidate()
@@ -312,6 +320,7 @@ final class DictationApp: NSObject, NSApplicationDelegate {
     private func stopAndDecode() {
         guard let recording else { return }
         captureEscape(false)
+        stopLive()
         pump?.invalidate()
         pump = nil
         limitTimer?.invalidate()
@@ -363,7 +372,7 @@ final class DictationApp: NSObject, NSApplicationDelegate {
     private func show(_ message: String) {
         status.title = message
         if decoding {
-            preview.show("Transcribing locally…", busy: true)
+            preview.show("Transcribing locally…", busy: true, keepCaption: true)
         } else if recording == nil {
             if message.hasPrefix("Sent transcript") {
                 preview.show("✓  Sent to active app")
@@ -397,13 +406,25 @@ final class DictationApp: NSObject, NSApplicationDelegate {
 // Keep an early helper failure (closed stdin) from terminating the app.
 signal(SIGPIPE, SIG_IGN)
 let mode = CommandLine.arguments.dropFirst().first
-if mode == "--transcribe-file" || mode == "--test-draft" {
+if mode == "--transcribe-file" || mode == "--test-live" {
     guard CommandLine.arguments.count == 4, let language = Language(rawValue: CommandLine.arguments[2]) else {
         fputs("Usage: TinyASRDictation --transcribe-file en|fa AUDIO_FILE\n", stderr)
         exit(2)
     }
     do {
-        let pcm = try AudioCapture.readFile(URL(fileURLWithPath: CommandLine.arguments[3]), testDraft: mode == "--test-draft" ? language : nil)
+        let pcm = try AudioCapture.readFile(URL(fileURLWithPath: CommandLine.arguments[3]), checkLevels: mode == "--test-live")
+        if mode == "--test-live" {
+            // Feed the audio at the speed it would be spoken and print each update.
+            let live = try LiveTranscriber(language: language)
+            live.onUpdate = { print($0.settled + ($0.tail.isEmpty ? "" : " [" + $0.tail + "]")) }
+            while live.bytesSent < pcm.count {
+                live.feed(Data(pcm.dropFirst(live.bytesSent).prefix(6400)))
+                RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+            }
+            RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+            live.stop()
+            exit(0)
+        }
         print(try TinyASR.transcribe(pcm, language: language))
     } catch {
         fputs("\(error.localizedDescription)\n", stderr)
