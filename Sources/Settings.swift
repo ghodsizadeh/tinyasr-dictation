@@ -86,6 +86,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         note.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         note.textColor = .secondaryLabelColor
         note.preferredMaxLayoutWidth = 300
+        note.widthAnchor.constraint(equalToConstant: 300).isActive = true
         let reset = NSButton(title: "Restore Default Shortcuts", target: self, action: #selector(restoreDefaults))
         let shortcuts = NSGridView(views: [
             [NSTextField(labelWithString: "Dictation:"), self.dictation],
