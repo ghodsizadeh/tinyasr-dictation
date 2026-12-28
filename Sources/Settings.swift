@@ -52,16 +52,20 @@ final class ShortcutButton: NSButton {
 final class SettingsWindow: NSObject, NSWindowDelegate {
     private let dictation: ShortcutButton
     private let language: ShortcutButton
+    private let hold = NSButton(checkboxWithTitle: "Hold the dictation shortcut to talk", target: nil,
+                                action: #selector(toggleHold))
+    private let onHoldChange: () -> Void
     private let note = NSTextField(wrappingLabelWithString: "")
     private let window = NSWindow(contentRect: .zero, styleMask: [.titled, .closable], backing: .buffered, defer: true)
     /// Registers both shortcuts. Returns false, leaving the old ones in place, if either is taken.
     private let apply: (Shortcut, Shortcut) -> Bool
 
     init(dictation: Shortcut, language: Shortcut, onListening: @escaping (Bool) -> Void,
-         apply: @escaping (Shortcut, Shortcut) -> Bool) {
+         apply: @escaping (Shortcut, Shortcut) -> Bool, onHoldChange: @escaping () -> Void) {
         self.dictation = ShortcutButton(dictation, label: "Dictation")
         self.language = ShortcutButton(language, label: "Switch language")
         self.apply = apply
+        self.onHoldChange = onHoldChange
         super.init()
         self.dictation.onListening = { [weak self] on in
             if on { self?.language.stopListening() }
@@ -74,6 +78,8 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         self.dictation.onChange = { [weak self] in self?.change($0, self?.language.shortcut) }
         self.language.onChange = { [weak self] in self?.change(self?.dictation.shortcut, $0) }
 
+        hold.target = self
+        hold.state = UserDefaults.standard.bool(forKey: "holdToTalk") ? .on : .off
         note.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         note.textColor = .secondaryLabelColor
         note.preferredMaxLayoutWidth = 300
@@ -85,7 +91,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         shortcuts.column(at: 0).xPlacement = .trailing
         shortcuts.rowAlignment = .firstBaseline
         shortcuts.rowSpacing = 10
-        let stack = NSStackView(views: [shortcuts, note, reset])
+        let stack = NSStackView(views: [shortcuts, note, reset, hold])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 14
@@ -121,6 +127,11 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         dictation.shortcut = first
         language.shortcut = second
         explain()
+    }
+
+    @objc private func toggleHold() {
+        UserDefaults.standard.set(hold.state == .on, forKey: "holdToTalk")
+        onHoldChange()
     }
 
     @objc private func restoreDefaults() {

@@ -19,6 +19,7 @@ final class DictationApp: NSObject, NSApplicationDelegate {
     private let previewItem = NSMenuItem(title: "Show Live Preview", action: #selector(togglePreview), keyEquivalent: "")
     private var hotKey: EventHotKeyRef?
     private var escapeKey: EventHotKeyRef?
+    private var heldEscapeKey: EventHotKeyRef?
     private var hotKeyHandler: EventHandlerRef?
     private var recording: AudioCapture?
     private var target: PasteTarget?
@@ -30,13 +31,19 @@ final class DictationApp: NSObject, NSApplicationDelegate {
     private var dictationShortcut = Shortcut.load("dictationShortcut", default: .defaultDictation)
     private var languageShortcut = Shortcut.load("languageShortcut", default: .defaultLanguage)
     private var shortcut: String { dictationShortcut.title }
-    private var readyMessage: String { "Press \(shortcut) to dictate" }
+    private var holdToTalk: Bool { UserDefaults.standard.bool(forKey: "holdToTalk") }
+    private var holdStart: TimeInterval?
+    private var readyMessage: String { (holdToTalk ? "Hold" : "Press") + " \(shortcut) to dictate" }
     private lazy var settings = SettingsWindow(
         dictation: dictationShortcut, language: languageShortcut,
         onListening: { [weak self] listening in
             if listening { self?.unregisterShortcuts() } else { self?.registerShortcuts() }
         },
-        apply: { [weak self] in self?.changeShortcuts(dictation: $0, language: $1) ?? false })
+        apply: { [weak self] in self?.changeShortcuts(dictation: $0, language: $1) ?? false },
+        onHoldChange: { [weak self] in
+            guard let self, self.recording == nil, !self.decoding else { return }
+            self.show(self.readyMessage)
+        })
     private var language = Language(rawValue: UserDefaults.standard.string(forKey: "language") ?? "") ?? .en
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -87,7 +94,9 @@ final class DictationApp: NSObject, NSApplicationDelegate {
     }
 
     private func installHotKey() -> Bool {
-        var event = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyReleased))
+        let events = [kEventHotKeyPressed, kEventHotKeyReleased].map {
+            EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32($0))
+        }
         let appTarget = GetApplicationEventTarget()
         let handlerStatus = InstallEventHandler(appTarget, { _, event, context in
             guard let context else { return OSStatus(eventNotHandledErr) }
@@ -97,15 +106,31 @@ final class DictationApp: NSObject, NSApplicationDelegate {
                                     nil, MemoryLayout<EventHotKeyID>.size, nil, &key) == noErr,
                   key.signature == 0x54415352 else { return OSStatus(eventNotHandledErr) }
             let id = key.id
+            let pressed = GetEventKind(event) == UInt32(kEventHotKeyPressed)
             DispatchQueue.main.async {
-                if id == 1 { app.toggleRecording() }
-                if id == 2 { app.switchLanguage() }
-                if id == 3 { app.cancelRecording() }
+                if id == 1 { app.dictationKey(pressed: pressed) }
+                if id == 2 && !pressed { app.switchLanguage() }
+                if id == 3 && !pressed { app.cancelRecording() }
             }
             return noErr
-        }, 1, &event, Unmanaged.passUnretained(self).toOpaque(), &hotKeyHandler)
+        }, events.count, events, Unmanaged.passUnretained(self).toOpaque(), &hotKeyHandler)
         guard handlerStatus == noErr else { return false }
         return registerShortcuts().dictation
+    }
+
+    private func dictationKey(pressed: Bool) {
+        if pressed {
+            guard holdToTalk else { return }
+            if recording != nil { stopAndDecode(); return }
+            toggleRecording()
+            holdStart = recording == nil ? nil : ProcessInfo.processInfo.systemUptime
+        } else if let start = holdStart {
+            holdStart = nil
+            // An accidental tap is too short to hold any speech.
+            if ProcessInfo.processInfo.systemUptime - start < 0.3 { cancelRecording() } else { stopAndDecode() }
+        } else if !holdToTalk {
+            toggleRecording()
+        }
     }
 
     @discardableResult
@@ -149,8 +174,14 @@ final class DictationApp: NSObject, NSApplicationDelegate {
     /// Claim Esc only while recording, so other apps keep it the rest of the time.
     private func captureEscape(_ on: Bool) {
         if let escapeKey { UnregisterEventHotKey(escapeKey) }
+        if let heldEscapeKey { UnregisterEventHotKey(heldEscapeKey) }
         escapeKey = nil
+        heldEscapeKey = nil
         guard on else { return }
+        // While holding to talk, the shortcut's modifiers are down when Esc is pressed.
+        if holdToTalk && dictationShortcut.modifiers != 0 {
+            _ = register(Shortcut(keyCode: UInt32(kVK_Escape), modifiers: dictationShortcut.modifiers), id: 3, &heldEscapeKey)
+        }
         _ = register(Shortcut(keyCode: UInt32(kVK_Escape), modifiers: 0), id: 3, &escapeKey)
     }
 
@@ -256,7 +287,7 @@ final class DictationApp: NSObject, NSApplicationDelegate {
                 self?.stopAndDecode()
             }
             RunLoop.main.add(limitTimer!, forMode: .common)
-            show("Recording \(recordingLanguage.title) · \(shortcut) to stop")
+            show("Recording \(recordingLanguage.title) · \(holdToTalk ? "release" : "press") \(shortcut) to stop")
         } catch {
             cancelRecording()
             target = nil
